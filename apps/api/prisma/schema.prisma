@@ -1,0 +1,498 @@
+// JOLA SCHOOL attendance platform — Prisma schema (MySQL 8+)
+// Biometric templates are stored ONLY as AES-256-GCM ciphertext in an isolated table.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  LOCKED
+}
+
+enum ParticipantType {
+  STUDENT
+  TEACHER
+}
+
+enum ParticipantStatus {
+  ACTIVE
+  INACTIVE
+  GRADUATED
+  SUSPENDED
+  TERMINATED
+}
+
+enum EnrollmentStatus {
+  ENROLLED
+  TRANSFERRED
+  GRADUATED
+  WITHDRAWN
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  TERMINATED
+}
+
+enum StationStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+}
+
+enum BiometricAuthorizationStatus {
+  PENDING
+  GRANTED
+  WITHDRAWN
+  EXPIRED
+  REVOKED
+}
+
+enum BiometricTemplateStatus {
+  ACTIVE
+  SUSPENDED
+  DELETION_REQUESTED
+  DELETED
+}
+
+enum AttendanceEventType {
+  ENTRY
+  EXIT
+}
+
+enum AttendanceMethod {
+  CAMERA
+  MANUAL
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  EARLY_DEPARTURE
+  EXCUSED
+  ABSENT
+  PENDING_REVIEW
+}
+
+enum ConfirmationStatus {
+  CONFIRMED
+  PENDING_VERIFICATION
+  REJECTED
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  passwordHash       String
+  firstName          String
+  lastName           String
+  status             UserStatus @default(ACTIVE)
+  mustChangePassword Boolean   @default(false)
+  lastLoginAt        DateTime?
+  failedLoginAttempts Int      @default(0)
+  lockedUntil        DateTime?
+  participantId      String?   @unique
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  participant              Participant?            @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  roles                    UserRole[]
+  refreshTokens            RefreshToken[]
+  passwordResetTokens      PasswordResetToken[]
+  guardianLinks            GuardianLink[]
+  auditLogs                AuditLog[]              @relation("AuditActor")
+  settingsUpdated          SystemSetting[]         @relation("SettingUpdatedBy")
+  stationsCreated          AttendanceStation[]     @relation("StationCreatedBy")
+  attendanceCreated        AttendanceRecord[]      @relation("AttendanceCreatedBy")
+  attendanceVerified       AttendanceRecord[]      @relation("AttendanceVerifiedBy")
+  attendanceVoided         AttendanceRecord[]      @relation("AttendanceVoidedBy")
+  corrections              AttendanceCorrection[]  @relation("CorrectionBy")
+  biometricConsents        BiometricAuthorization[] @relation("ConsentRecordedBy")
+  templatesEnrolled        BiometricTemplate[]     @relation("TemplateEnrolledBy")
+  templatesDeletionAsked   BiometricTemplate[]     @relation("TemplateDeletionRequestedBy")
+  templatesDeleted         BiometricTemplate[]     @relation("TemplateDeletedBy")
+
+  @@index([status])
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  description String
+  createdAt   DateTime         @default(now())
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String
+  roleId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id               String    @id @default(cuid())
+  userId           String
+  tokenHash        String    @unique
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  replacedByTokenId String?
+  ip               String?
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model Participant {
+  id               String            @id @default(cuid())
+  schoolId         String            @unique
+  type             ParticipantType
+  firstName        String
+  lastName         String
+  dateOfBirth      DateTime?         @db.Date
+  email            String?
+  phone            String?
+  status           ParticipantStatus @default(ACTIVE)
+  registrationDate DateTime          @db.Date
+  notes            String?           @db.Text
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  studentProfile       StudentProfile?
+  teacherProfile       TeacherProfile?
+  user                 User?
+  guardianLinks        GuardianLink[]
+  teacherAssignments   TeacherAssignment[]
+  attendanceRecords    AttendanceRecord[]
+  biometricAuthorization BiometricAuthorization?
+  biometricTemplate    BiometricTemplate?
+
+  @@index([lastName, firstName])
+  @@index([type, status])
+  @@map("participants")
+}
+
+model StudentProfile {
+  participantId    String           @id
+  classId          String?
+  enrollmentStatus EnrollmentStatus @default(ENROLLED)
+  admissionDate    DateTime?        @db.Date
+
+  participant Participant  @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  class       SchoolClass? @relation(fields: [classId], references: [id], onDelete: SetNull)
+
+  @@index([classId])
+  @@map("student_profiles")
+}
+
+model TeacherProfile {
+  participantId    String           @id
+  employmentStatus EmploymentStatus @default(ACTIVE)
+  hiredAt          DateTime?        @db.Date
+  title            String?
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@map("teacher_profiles")
+}
+
+model SchoolClass {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  academicYear String
+  level        String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  students           StudentProfile[]
+  teacherAssignments TeacherAssignment[]
+
+  @@index([academicYear, active])
+  @@map("classes")
+}
+
+model TeacherAssignment {
+  participantId String
+  classId       String
+
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  class       SchoolClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@id([participantId, classId])
+  @@index([classId])
+  @@map("teacher_assignments")
+}
+
+model GuardianLink {
+  id                     String   @id @default(cuid())
+  parentUserId           String
+  participantId          String
+  relationship           String
+  isPrimary              Boolean  @default(false)
+  canReceiveNotifications Boolean @default(false)
+  createdAt              DateTime @default(now())
+
+  parentUser  User        @relation(fields: [parentUserId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([parentUserId, participantId])
+  @@index([participantId])
+  @@map("guardian_links")
+}
+
+model AttendanceStation {
+  id              String        @id @default(cuid())
+  code            String        @unique
+  name            String
+  location        String?
+  status          StationStatus @default(ACTIVE)
+  lastSeenAt      DateTime?
+  createdByUserId String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  createdBy User?              @relation("StationCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  records   AttendanceRecord[]
+
+  @@index([status])
+  @@map("attendance_stations")
+}
+
+model BiometricAuthorization {
+  id                        String                      @id @default(cuid())
+  participantId             String                      @unique
+  status                    BiometricAuthorizationStatus @default(PENDING)
+  lawfulBasis               String
+  consentEvidenceRef        String?
+  consentRecordedByUserId   String?
+  consentRecordedAt         DateTime?
+  guardianConsentRequired   Boolean                     @default(false)
+  guardianConsentObtained   Boolean                     @default(false)
+  validFrom                 DateTime
+  validUntil                DateTime?
+  withdrawnAt               DateTime?
+  withdrawalReason          String?                     @db.Text
+  createdAt                 DateTime                    @default(now())
+  updatedAt                 DateTime                    @updatedAt
+
+  participant     Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  consentRecorded User?       @relation("ConsentRecordedBy", fields: [consentRecordedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, validUntil])
+  @@map("biometric_authorizations")
+}
+
+model BiometricTemplate {
+  id                       String                  @id @default(cuid())
+  participantId            String                  @unique
+  status                   BiometricTemplateStatus @default(ACTIVE)
+  algorithm                String
+  algorithmVersion         String
+  ciphertext               String?                 @db.LongText
+  iv                       String?
+  authTag                  String?
+  keyVersion               Int                     @default(1)
+  qualityScore             Float?
+  templateHash             String?
+  enrolledByUserId         String
+  enrolledAt               DateTime                @default(now())
+  lastUsedAt               DateTime?
+  deletionRequestedAt      DateTime?
+  deletionRequestedByUserId String?
+  deletedAt                DateTime?
+  deletedByUserId          String?
+  deletionReason           String?                 @db.Text
+  updatedAt                DateTime                @updatedAt
+
+  participant          Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  enrolledBy           User        @relation("TemplateEnrolledBy", fields: [enrolledByUserId], references: [id], onDelete: Restrict)
+  deletionRequestedBy  User?       @relation("TemplateDeletionRequestedBy", fields: [deletionRequestedByUserId], references: [id], onDelete: SetNull)
+  deletedBy            User?       @relation("TemplateDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("biometric_templates")
+}
+
+model AttendancePolicy {
+  id                     String          @id @default(cuid())
+  code                   String          @unique
+  name                   String
+  participantType        ParticipantType
+  requireEntry           Boolean         @default(true)
+  requireExit            Boolean         @default(true)
+  allowMultipleEntries   Boolean         @default(false)
+  allowExitWithoutEntry  Boolean         @default(false)
+  requireReasonForManual Boolean         @default(true)
+  lateAfterLocal         String?
+  earlyExitBeforeLocal   String?
+  active                 Boolean         @default(true)
+  effectiveFrom          DateTime?       @db.Date
+  effectiveTo            DateTime?       @db.Date
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  records AttendanceRecord[]
+
+  @@index([participantType, active])
+  @@map("attendance_policies")
+}
+
+model AttendanceRecord {
+  id                   String             @id @default(cuid())
+  participantId        String
+  stationId            String?
+  eventType            AttendanceEventType
+  schoolDate           DateTime           @db.Date
+  occurredAt           DateTime           @db.DateTime(3)
+  method               AttendanceMethod
+  status               AttendanceStatus   @default(PRESENT)
+  confirmationStatus   ConfirmationStatus @default(CONFIRMED)
+  policyId             String?
+  createdByUserId      String?
+  verifiedByUserId     String?
+  note                 String?            @db.Text
+  reason               String?            @db.Text
+  dedupeKey            String?            @unique
+  recognitionScore     Float?
+  recognitionDecision  String?
+  voidedAt             DateTime?
+  voidedByUserId       String?
+  voidReason           String?            @db.Text
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  participant Participant         @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  station     AttendanceStation?  @relation(fields: [stationId], references: [id], onDelete: SetNull)
+  policy      AttendancePolicy?   @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  createdBy   User?               @relation("AttendanceCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  verifiedBy  User?               @relation("AttendanceVerifiedBy", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  voidedBy    User?               @relation("AttendanceVoidedBy", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+  corrections AttendanceCorrection[]
+
+  @@index([participantId, schoolDate, eventType])
+  @@index([schoolDate, eventType])
+  @@index([stationId, occurredAt])
+  @@index([confirmationStatus, schoolDate])
+  @@map("attendance_records")
+}
+
+model AttendanceCorrection {
+  id                 String   @id @default(cuid())
+  attendanceRecordId String
+  correctedByUserId  String
+  reason             String   @db.Text
+  before             Json
+  after              Json
+  createdAt          DateTime @default(now())
+
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  correctedBy      User             @relation("CorrectionBy", fields: [correctedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([attendanceRecordId, createdAt])
+  @@map("attendance_corrections")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String?
+  reason      String?  @db.Text
+  metadata    Json?
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+  prevHash    String?
+  hash        String?
+
+  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model AuditChain {
+  id          Int      @id @default(1)
+  lastHash    String
+  lastAuditId String?
+  count       Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@map("audit_chain")
+}
+
+model SystemSetting {
+  key             String   @id
+  value           Json
+  description     String?
+  updatedByUserId String?
+  updatedAt       DateTime @updatedAt
+
+  updatedBy User? @relation("SettingUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("system_settings")
+}

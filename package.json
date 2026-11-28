@@ -1,0 +1,24 @@
+{
+  "name": "jola-school-attendance",
+  "version": "1.0.0",
+  "private": true,
+  "description": "JOLA SCHOOL attendance management platform with optional, consent-gated facial recognition",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @jola/api && npm run build -w @jola/web",
+    "dev:api": "npm run start:dev -w @jola/api",
+    "dev:web": "npm run dev -w @jola/web",
+    "test": "npm run test -w @jola/api",
+    "lint": "npm run lint -w @jola/api && npm run lint -w @jola/web",
+    "format": "npm run format -w @jola/api && npm run format -w @jola/web",
+    "db:generate": "npm run prisma:generate -w @jola/api",
+    "db:migrate": "npm run prisma:migrate -w @jola/api",
+    "db:seed": "npm run db:seed -w @jola/api"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

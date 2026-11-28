@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+apps/api/prisma/dev.db
+services/vision/.venv/
+services/vision/models/*.onnx
+services/vision/__pycache__/
+services/vision/.pytest_cache/
+apps/web/certificates/
+*.tsbuildinfo

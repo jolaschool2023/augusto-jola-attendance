@@ -1,0 +1,106 @@
+# JOLA SCHOOL attendance platform — local development stack.
+#
+# Copy .env.example to .env and change every secret before starting.
+#   cp .env.example .env
+#   docker compose up -d --build
+#
+# The biometric gate stays disabled until the school records approval and
+# consent. Vision defaults to the deterministic stub provider so the stack
+# starts without ONNX models; set VISION_PROVIDER=sface in production after
+# downloading the models (see services/vision/README.md).
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_change_me}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-jola_attendance}
+      MYSQL_USER: ${MYSQL_USER:-jola}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-jola_change_me}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD:-root_change_me}"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  vision:
+    build:
+      context: ./services/vision
+    restart: unless-stopped
+    environment:
+      VISION_SHARED_SECRET: ${VISION_SHARED_SECRET:?VISION_SHARED_SECRET is required}
+      VISION_PROVIDER: ${VISION_PROVIDER:-stub}
+      VISION_MODELS_DIR: /models
+      VISION_MAX_IMAGE_BYTES: ${VISION_MAX_IMAGE_BYTES:-8388608}
+      VISION_TIMESTAMP_SKEW_SECONDS: ${VISION_TIMESTAMP_SKEW_SECONDS:-300}
+      VISION_LOG_LEVEL: ${VISION_LOG_LEVEL:-INFO}
+    volumes:
+      - vision-models:/models
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      vision:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3001
+      DATABASE_URL: mysql://${MYSQL_USER:-jola}:${MYSQL_PASSWORD:-jola_change_me}@mysql:3306/${MYSQL_DATABASE:-jola_attendance}
+      SCHOOL_TIMEZONE: ${SCHOOL_TIMEZONE:-UTC}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
+      BIOMETRIC_ENCRYPTION_KEY: ${BIOMETRIC_ENCRYPTION_KEY:?BIOMETRIC_ENCRYPTION_KEY is required}
+      BIOMETRIC_KEY_VERSION: ${BIOMETRIC_KEY_VERSION:-1}
+      VISION_BASE_URL: http://vision:8000
+      VISION_SHARED_SECRET: ${VISION_SHARED_SECRET:?VISION_SHARED_SECRET is required}
+      VISION_TIMEOUT_MS: ${VISION_TIMEOUT_MS:-15000}
+      RECOGNITION_THRESHOLD: ${RECOGNITION_THRESHOLD:-0.45}
+      RECOGNITION_MARGIN: ${RECOGNITION_MARGIN:-0.05}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      THROTTLE_TTL_SECONDS: ${THROTTLE_TTL_SECONDS:-60}
+      THROTTLE_LIMIT: ${THROTTLE_LIMIT:-120}
+    ports:
+      - "${API_PORT:-3001}:3001"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:3001/api/v1
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-JOLA SCHOOL Attendance}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
+volumes:
+  mysql-data:
+  vision-models:
